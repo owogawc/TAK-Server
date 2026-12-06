@@ -230,8 +230,10 @@ buildRpm {
 // can add deb package dependencies here
 buildDeb {
   requires('openjdk-17-jdk')
-  requires('postgresql-15')
-  requires('postgresql-15-postgis-3')
+  // Fork: accept any PostgreSQL from 15 to 18, so the package installs from Ubuntu's own
+  // repositories (24.04 ships 16, 26.04 ships 18) as well as from apt.postgresql.org.
+  requires('postgresql-15').or('postgresql-16').or('postgresql-17').or('postgresql-18')
+  requires('postgresql-15-postgis-3').or('postgresql-16-postgis-3').or('postgresql-17-postgis-3').or('postgresql-18-postgis-3')
   requires('openssl')
 }
 

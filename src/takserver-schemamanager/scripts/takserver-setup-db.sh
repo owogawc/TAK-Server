@@ -95,8 +95,30 @@ if [ -f /etc/debian_version ]; then
    IS_DEBIAN=true
 fi
 
-echo "Checking that postgresql 15 is installed..."
-if [ -x /usr/pgsql-15/bin/postgresql-15-setup ]; then
+# Fork: on a Debian or Ubuntu host, accept PostgreSQL 15 or newer instead of exactly 15.
+# These systems can hold several PostgreSQL versions side by side, each on its own port.
+# TAK Server connects to port 5432, so set up whichever cluster owns that port.
+PG_MIN_VERSION=15
+PG_PORT=5432
+if [ "$IS_DEBIAN" = true ] && [ "$IS_DOCKER" = false ] && [ -x /usr/bin/pg_lsclusters ]; then
+   echo "Looking for the PostgreSQL cluster on port $PG_PORT..."
+   PG_VERSION=`pg_lsclusters --no-header | awk -v port=$PG_PORT '$3 == port {print $1; exit}'`
+   if [ -z "$PG_VERSION" ]; then
+      echo "ERROR: No PostgreSQL cluster is configured on port $PG_PORT. Clusters found:"
+      pg_lsclusters
+      echo "Install PostgreSQL $PG_MIN_VERSION or newer, or move a cluster to port $PG_PORT, then re-run this script."
+      exit 1
+   fi
+   if [ "$PG_VERSION" -lt "$PG_MIN_VERSION" ]; then
+      echo "ERROR: The PostgreSQL cluster on port $PG_PORT is version $PG_VERSION. TAK Server needs $PG_MIN_VERSION or newer."
+      pg_lsclusters
+      echo "Remove the older version, or move a newer cluster to port $PG_PORT, then re-run this script."
+      exit 1
+   fi
+   echo "Using PostgreSQL $PG_VERSION."
+   PGBIN_NEW=/usr/lib/postgresql/$PG_VERSION/bin
+   PGDATA_NEW=`pg_lsclusters --no-header | awk -v port=$PG_PORT '$3 == port {print $6; exit}'`
+elif [ -x /usr/pgsql-15/bin/postgresql-15-setup ]; then
    PGBIN_NEW=/usr/pgsql-15/bin
    PGDATA_NEW=/var/lib/pgsql/15/data
 elif [ -x /usr/lib/postgresql/15/bin/pg_ctl ]; then
