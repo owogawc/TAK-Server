@@ -1,33 +1,47 @@
 # TAK Server on Ubuntu 24.04 and 26.04
 
-This branch is TAK Server 5.7-RELEASE-14 with one change: the Ubuntu package
-installs from Ubuntu's own repositories on 24.04 and 26.04. It is an unofficial
-fork and is not affiliated with the TAK Product Center.
+Makes TAK Server `.deb` packages install from Ubuntu's own repositories on
+Ubuntu 24.04 and 26.04 — either by patching an official **5.7 / 5.8 / 5.9**
+`.deb` downloaded from `tak.gov` in ~20 seconds, or by building **5.7-RELEASE-14**
+(the newest release on public GitHub) from source.
+
+Unofficial fork; not affiliated with the TAK Product Center.
 
 ## The problem
 
-The upstream `.deb` depends on `postgresql-15` and `postgresql-15-postgis-3`, and
-its database setup script looks only in the PostgreSQL 15 directories. No Ubuntu
-LTS release ships PostgreSQL 15:
+Upstream `.deb` packages hardcode a single PostgreSQL major version in both
+`DEBIAN/control` and `/opt/tak/db-utils/takserver-setup-db.sh`:
 
-| Ubuntu | PostgreSQL in the release |
-| --- | --- |
-| 22.04 | 14 |
-| 24.04 | 16 |
-| 26.04 | 18 |
+| Ubuntu LTS | PostgreSQL in Ubuntu | Official 5.7 `.deb` (pins PG 15) | Official 5.8 / 5.9 `.deb` (pins PG 18) |
+| --- | --- | --- | --- |
+| 22.04 | 14 | fails without `apt.postgresql.org` | fails without `apt.postgresql.org` |
+| 24.04 | 16 | fails (`postgresql-15 not installable`) | fails (`postgresql-18 not installable`) |
+| 26.04 | 18 | fails (`postgresql-15 not installable`) | works (26.04 ships 18) |
 
-On a plain 24.04 or 26.04 system `apt install ./takserver_*.deb` stops with
-`Depends: postgresql-15 but it is not installable`. The upstream package does
-install on both releases once the PostgreSQL project's repository
-(apt.postgresql.org) is added, because that repository carries version 15.
+*(Why this repo's source code is 5.7: TAK Product Center's public GitHub
+repository currently stops at `5.7-RELEASE-14`; 5.8 and 5.9 are distributed on
+`tak.gov`.)*
 
-## Build and install
+## 1. Get a patched `.deb`
 
-There is no prebuilt download; you build the `.deb` from this branch using
-`git` and Docker (about 6 GB of disk, nothing installed on the host outside
-Docker and `~/.cache/takserver-build`).
+### Option A: Patch an official 5.7, 5.8, or 5.9 `.deb` from `tak.gov` (~20 seconds)
 
-### 1. Build the package (10 to 15 minutes the first time)
+Needs only `python3` and `gzip` (standard on Ubuntu — no root, Docker, or repo
+clone needed). Download `takserver_*_all.deb` from `tak.gov`, then run:
+
+```
+curl -fsSLO https://raw.githubusercontent.com/owogawc/TAK-Server/ubuntu-postgresql-15-to-18/ubuntu-fork/patch-deb.sh
+chmod +x patch-deb.sh
+./patch-deb.sh takserver_5.9-RELEASE24_all.deb
+```
+
+This writes `takserver_5.9-RELEASE24+ubuntu1_all.deb` (preserving `tak:tak`
+ownerships inside the archive). Pass any `5.7`, `5.8`, or `5.9` `.deb` filename.
+
+### Option B: Build 5.7-RELEASE-14 from public GitHub source (10 to 15 minutes)
+
+If you do not have a `tak.gov` `.deb`, build 5.7 from this branch using `git`
+and Docker (about 6 GB of disk):
 
 ```
 git clone -b ubuntu-postgresql-15-to-18 https://github.com/owogawc/TAK-Server.git
@@ -35,18 +49,20 @@ cd TAK-Server
 ubuntu-fork/build-deb.sh
 ```
 
-The last lines name the package, about 580 MB:
-`src/takserver-package/takserver/build/distributions/takserver_5.7-RELEASE14_all.deb`
+Produces `src/takserver-package/takserver/build/distributions/takserver_5.7-RELEASE14_all.deb`.
 
-### 2. Install it on Ubuntu 24.04 or 26.04
+## 2. Install it on Ubuntu 24.04 or 26.04
 
 For a machine with at least 4 cores and 8 GB of memory. Copy the `.deb` to it
-first if you built on another machine:
+first if you patched or built on another machine:
 
 ```
 sudo apt update
-sudo apt install ./takserver_5.7-RELEASE14_all.deb
+sudo apt install ./takserver_5.9-RELEASE24+ubuntu1_all.deb
 ```
+
+*(Substitute your `.deb` filename if installing another version; Ubuntu 24.04
+and 26.04 both ship `openjdk-25-jdk` for 5.9 and `openjdk-17-jdk` for 5.7.)*
 
 The install creates the `cot` database on whichever PostgreSQL Ubuntu ships.
 Next, make a certificate authority (`--ca-name` must be at least 5 characters),
@@ -75,83 +91,50 @@ sudo curl -sk --cert /opt/tak/certs/files/admin.pem --key /opt/tak/certs/files/a
 sudo java -jar /opt/tak/utils/UserManager.jar certmod -A /opt/tak/certs/files/admin.pem
 ```
 
-The first command prints the version followed by the branch it was built from:
-`5.7-RELEASE-14-ubuntu-postgresql-15-to-18`. `atakatak` is the default password
-on every certificate these scripts make.
-
-Everything after this point is the same as upstream and was not tested for this
-fork: importing `admin.p12` into a browser to open the admin page on port 8443,
-making a certificate for each phone, and connecting ATAK, iTAK or WinTAK on port
-8089. `/opt/tak/docs/TAK_Server_Configuration_Guide.pdf` (installed by the
-package, also in `src/docs`) covers those steps.
+`atakatak` is the default password on every certificate these scripts make.
+`/opt/tak/docs/TAK_Server_Configuration_Guide.pdf` covers importing `admin.p12`
+into a browser for port 8443 and creating client certificates for ATAK, iTAK, or
+WinTAK on port 8089.
 
 ## Optional: test in a throwaway container
 
 If you have Podman and about 8 GB of free memory, `ubuntu-fork/test-install.sh`
-runs those install steps in a fresh systemd container (about 10 minutes), sends
-one position report through to the database, and prints `RESULT: PASS` or
-`RESULT: FAIL`:
+installs a `.deb` in a fresh systemd container, generates certificates, starts
+the server, sends one CoT position report over TLS to PostGIS, and prints
+`RESULT: PASS` or `RESULT: FAIL`:
 
 ```
-ubuntu-fork/test-install.sh 26.04 src/takserver-package/takserver/build/distributions/takserver_5.7-RELEASE14_all.deb
+ubuntu-fork/test-install.sh 24.04 ./takserver_5.9-RELEASE24+ubuntu1_all.deb
+ubuntu-fork/test-install.sh 26.04 ./takserver_5.9-RELEASE24+ubuntu1_all.deb
 ```
 
-Use `24.04` for the other release.
+## What changes in the package
 
-To reproduce the original upstream failure, revert the four changed files under
-`src/`, rebuild, and run the test on that package:
+Both `ubuntu-fork/patch-deb.sh` (for `tak.gov` `.deb`s) and the four changed
+files under `src/` (for 5.7 source builds) make the same two changes:
 
-```
-git checkout origin/main -- src/takserver-package src/takserver-schemamanager/scripts/takserver-setup-db.sh
-ubuntu-fork/build-deb.sh
-```
-
-It fails at the `apt` step on plain 24.04/26.04, and passes on PostgreSQL 15
-when `pgdg` is passed as a third argument to `test-install.sh`. Run
-`git checkout HEAD -- src && ubuntu-fork/build-deb.sh` afterward to restore the
-fork and its `.deb`.
-
-## The change
-
-Four files under `src/`:
-
-- `src/takserver-package/build.gradle`, `src/takserver-package/takserver/build.gradle`
-  and `src/takserver-package/database/build.gradle`: the `.deb` dependency accepts
-  `postgresql-18-postgis-3 | postgresql-17-postgis-3 | postgresql-16-postgis-3 | postgresql-15-postgis-3`
+- **`.deb` dependency:** replaces hardcoded `postgresql-15` / `postgresql-18`
+  with `postgresql-18-postgis-3 | postgresql-17-postgis-3 | postgresql-16-postgis-3 | postgresql-15-postgis-3`
   (each PostGIS package pulls in its matching `postgresql-N`).
-- `src/takserver-schemamanager/scripts/takserver-setup-db.sh`: on a Debian or
-  Ubuntu host the script sets up the PostgreSQL cluster on port 5432, stops with
-  a clear error if no cluster is on that port, if the version is older than 15,
-  if matching PostGIS is missing, or if migrations fail. The RPM and Docker
-  paths are unchanged.
+- **`takserver-setup-db.sh`:** on Debian/Ubuntu, configures whichever PostgreSQL
+  cluster (>= 15) owns port 5432, and stops with a clear error if no cluster is
+  on 5432, if the version is older than 15, if matching PostGIS is missing, or
+  if schema migrations fail. RPM and Docker paths are unchanged.
 
 ## What was tested
 
-Each row is a fresh container running systemd, checked by `ubuntu-fork/test-install.sh`.
+Each row is a fresh systemd container checked by `ubuntu-fork/test-install.sh`:
 
-| Package | Ubuntu | PostgreSQL / PostGIS | Result |
-| --- | --- | --- | --- |
-| This fork | 24.04 | 16.15 / 3.4 | pass |
-| This fork | 26.04 | 18.6 / 3.6 | pass |
-| Upstream + apt.postgresql.org | 24.04 | 15.20 / 3.7 | pass |
-| Upstream + apt.postgresql.org | 26.04 | 15.20 / 3.7 | pass |
-| Upstream, no extra repository | 24.04, 26.04 | none | does not install |
+| Package | Ubuntu | PostgreSQL / PostGIS | Migrations | Result |
+| --- | --- | --- | --- | --- |
+| `5.9-RELEASE24` + `patch-deb.sh` | 24.04 | 16.15 / 3.4 | 104 | pass |
+| `5.9-RELEASE24` + `patch-deb.sh` | 26.04 | 18.6 / 3.6 | 104 | pass |
+| `5.9-RELEASE24` unmodified | 24.04 | none | — | does not install (`postgresql-18`) |
+| `5.7-RELEASE14` (this fork) | 24.04 | 16.15 / 3.4 | 94 | pass |
+| `5.7-RELEASE14` (this fork) | 26.04 | 18.6 / 3.6 | 94 | pass |
+| `5.7-RELEASE14` unmodified | 24.04, 26.04 | none | — | does not install (`postgresql-15`) |
+| `5.7-RELEASE14` unmodified + `apt.postgresql.org` | 24.04, 26.04 | 15.20 / 3.7 | 94 | pass |
 
 Not tested: PostgreSQL 17, upgrading an existing PostgreSQL 15 database to a
 newer version, a real ATAK, iTAK or WinTAK client, WebTAK, data packages,
-missions, federation, and the RPM and Docker builds. On PostgreSQL 16 and 18 the
-bundled Flyway warns that the database is newer than it was tested against; all
-94 migrations applied.
-
-## Build notes
-
-`ubuntu-fork/build-deb.sh` works around three things that stop a plain
-`./gradlew buildDeb` from a fresh clone. None is related to Ubuntu:
-
-1. The build reads its version from `git describe`, which only sees annotated
-   tags. Upstream's release tags are lightweight, so the script makes a local
-   annotated `5.7-RELEASE-14` tag on the upstream release commit.
-2. The protobuf step calls `patch`, which the `eclipse-temurin:17-jdk-jammy`
-   image does not include.
-3. The web admin page fails its lint step on a dependency that has drifted since
-   the release. The script sets `DISABLE_ESLINT_PLUGIN=true`.
+missions, federation, and RPM/Docker builds.

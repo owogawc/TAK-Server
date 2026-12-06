@@ -1,5 +1,5 @@
-> **Unofficial fork.** This branch makes the Ubuntu package install on Ubuntu 24.04 and 26.04
-> with the PostgreSQL each release ships. Start with [UBUNTU-FORK.md](UBUNTU-FORK.md).
+> **Unofficial fork.** Makes TAK Server `.deb` packages (5.7, 5.8, and 5.9 from `tak.gov`, or 5.7 built from source)
+> install on Ubuntu 24.04 and 26.04 with the PostgreSQL each release ships. Start with [UBUNTU-FORK.md](UBUNTU-FORK.md).
 
 # TAK Server Development
 *Requires Java 17*
