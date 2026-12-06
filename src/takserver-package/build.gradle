@@ -309,10 +309,9 @@ buildRpm {
 // NB can configure deb package generation here
 buildDeb {
     requires('openjdk-17-jdk')
-    // Fork: accept any PostgreSQL from 15 to 18, so the package installs from Ubuntu's own
-    // repositories (24.04 ships 16, 26.04 ships 18) as well as from apt.postgresql.org.
-    requires('postgresql-15').or('postgresql-16').or('postgresql-17').or('postgresql-18')
-    requires('postgresql-15-postgis-3').or('postgresql-16-postgis-3').or('postgresql-17-postgis-3').or('postgresql-18-postgis-3')
+    // Fork: accept PostgreSQL 15 to 18 via its matching PostGIS package (which depends on
+    // postgresql-N), so Ubuntu 24.04 (16) and 26.04 (18) install from their own repositories.
+    requires('postgresql-18-postgis-3').or('postgresql-17-postgis-3').or('postgresql-16-postgis-3').or('postgresql-15-postgis-3')
 }
 
 task bundleRpm(type: Zip) {

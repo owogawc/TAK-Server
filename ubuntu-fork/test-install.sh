@@ -75,11 +75,11 @@ if [ $FAILED = 1 ]; then
 fi
 check "PostgreSQL on port 5432" "$(x "pg_lsclusters --no-header | awk '\$3 == 5432 {print \$1, \$4}'")" '^1[5-9] online$'
 say   "      PostGIS: $(sql 'select postgis_version()')"
-check "migrations" "$(grep -o 'Successfully applied [0-9]* update(s)' "$OUT/apt-install.log" | tail -1)" 'Successfully applied [0-9]+ update'
+check "migrations" "$(grep -o 'Successfully applied [0-9]* update(s)' "$OUT/apt-install.log" | tail -1)" 'Successfully applied [1-9][0-9]* update'
 check "tables in the cot database" "$(sql "select count(*) from information_schema.tables where table_schema='public'")" '^[1-9][0-9]+$'
 
 echo "Generating certificates..."
-x 'cd /opt/tak/certs && E="env STATE=XX CITY=XX ORGANIZATION=test ORGANIZATIONAL_UNIT=test" && sudo -u tak $E ./makeRootCa.sh --ca-name testCA; for c in "server takserver" "client admin" "client user1"; do sudo -u tak $E ./makeCert.sh $c; done; ls files/ca.pem files/takserver.jks files/admin.pem files/user1.pem' >"$OUT/certs.log" 2>&1
+x 'set -e; cd /opt/tak/certs && E="env STATE=XX CITY=XX ORGANIZATION=test ORGANIZATIONAL_UNIT=test" && sudo -u tak $E ./makeRootCa.sh --ca-name takserver-ca && for c in "server takserver" "client admin" "client user1"; do sudo -u tak $E ./makeCert.sh $c; done && ls files/ca.pem files/takserver.jks files/truststore-root.jks files/admin.pem files/user1.pem' >"$OUT/certs.log" 2>&1
 check "certificate generation exit code" "$?" '^0$'
 
 echo "Starting the server (about 90 seconds)..."
@@ -105,7 +105,7 @@ if [ "$code" = 200 ]; then
   check "position report stored" "$(sql "select ST_AsText(event_pt) from cot_router where uid='INSTALL-TEST-1' limit 1")" '^POINT\(-122 45\)$'
 fi
 
-x 'grep -h -E "SQLException|PSQLException" /opt/tak/logs/takserver-messaging.log /opt/tak/logs/takserver-api.log 2>/dev/null | cut -c1-300 | sort | uniq -c | sort -rn | head -20' >"$OUT/database-errors.txt" 2>&1
+x 'grep -h -E "SQLException|PSQLException" /opt/tak/logs/takserver-config.log /opt/tak/logs/takserver-messaging.log /opt/tak/logs/takserver-api.log /opt/tak/logs/takserver-plugins.log /opt/tak/logs/takserver-retention.log 2>/dev/null | cut -c1-300 | sort | uniq -c | sort -rn | head -20' >"$OUT/database-errors.txt" 2>&1
 check "database errors in the server logs" "$(wc -l < "$OUT/database-errors.txt")" '^0$'
 
 echo

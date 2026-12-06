@@ -16,9 +16,9 @@
 run_schema_manager () {
   echo "Applying the TAKServer specific schema changes for the TAK Server version..."
   if [ "$IS_DOCKER" = true ]; then
-     java -jar SchemaManager.jar upgrade
+     java -jar SchemaManager.jar upgrade || exit 1
   elif [ -e /opt/tak/db-utils/SchemaManager.jar ]; then
-     java -jar /opt/tak/db-utils/SchemaManager.jar upgrade
+     java -jar /opt/tak/db-utils/SchemaManager.jar upgrade || exit 1
   else
      echo "ERROR: Unable to find SchemaManager.jar!"
      exit 1
@@ -102,22 +102,28 @@ PG_MIN_VERSION=15
 PG_PORT=5432
 if [ "$IS_DEBIAN" = true ] && [ "$IS_DOCKER" = false ] && [ -x /usr/bin/pg_lsclusters ]; then
    echo "Looking for the PostgreSQL cluster on port $PG_PORT..."
-   PG_VERSION=`pg_lsclusters --no-header | awk -v port=$PG_PORT '$3 == port {print $1; exit}'`
+   PG_CLUSTER_ROW=$(pg_lsclusters --no-header | awk -v port=$PG_PORT '$3 == port && $4 == "online" {print $1, $6; found=1; exit} $3 == port && !fallback {fallback=$1 " " $6} END {if (!found && fallback) print fallback}')
+   PG_VERSION=${PG_CLUSTER_ROW%% *}
    if [ -z "$PG_VERSION" ]; then
       echo "ERROR: No PostgreSQL cluster is configured on port $PG_PORT. Clusters found:"
       pg_lsclusters
-      echo "Install PostgreSQL $PG_MIN_VERSION or newer, or move a cluster to port $PG_PORT, then re-run this script."
+      echo "Install PostgreSQL $PG_MIN_VERSION or newer, or move a cluster to port $PG_PORT, then re-run this script (or sudo dpkg --configure -a)."
       exit 1
    fi
-   if [ "$PG_VERSION" -lt "$PG_MIN_VERSION" ]; then
+   if [ "${PG_VERSION%%.*}" -lt "$PG_MIN_VERSION" ]; then
       echo "ERROR: The PostgreSQL cluster on port $PG_PORT is version $PG_VERSION. TAK Server needs $PG_MIN_VERSION or newer."
       pg_lsclusters
-      echo "Remove the older version, or move a newer cluster to port $PG_PORT, then re-run this script."
+      echo "Remove the older version, or move a newer cluster to port $PG_PORT, then re-run this script (or sudo dpkg --configure -a)."
+      exit 1
+   fi
+   if [ ! -f "/usr/share/postgresql/$PG_VERSION/extension/postgis.control" ]; then
+      echo "ERROR: PostgreSQL $PG_VERSION is on port $PG_PORT, but PostGIS for PostgreSQL $PG_VERSION is not installed."
+      echo "Run: sudo apt install postgresql-$PG_VERSION-postgis-3"
       exit 1
    fi
    echo "Using PostgreSQL $PG_VERSION."
    PGBIN_NEW=/usr/lib/postgresql/$PG_VERSION/bin
-   PGDATA_NEW=`pg_lsclusters --no-header | awk -v port=$PG_PORT '$3 == port {print $6; exit}'`
+   PGDATA_NEW=${PG_CLUSTER_ROW#* }
 elif [ -x /usr/pgsql-15/bin/postgresql-15-setup ]; then
    PGBIN_NEW=/usr/pgsql-15/bin
    PGDATA_NEW=/var/lib/pgsql/15/data
@@ -304,12 +310,16 @@ $POSTGRES_POST_CMD
 
 # Install our version of pg_hba.conf
 echo "Installing TAKServer's version of PostgreSQL access-control policy."
-PGHBA=$(su - postgres -c "psql -AXqtc 'SHOW hba_file'")
+PGHBA=$(su - postgres -c "psql -p $PG_PORT -AXqtc 'SHOW hba_file'")
+if [ -z "$PGHBA" ]; then
+  echo "ERROR: PostgreSQL is not accepting connections on port $PG_PORT."
+  exit 1
+fi
 # Back up pg_hba.conf
 BACKUP_SUFFIX=`date --rfc-3339='seconds' | sed 's/ /-/'`
 HBA_BACKUP=$PGHBA.backup-$BACKUP_SUFFIX
 if [ -e /opt/tak/db-utils/pg_hba.conf ] || [ -e pg_hba.conf ]; then
-  if [ -e $PGHBA ]; then
+  if [ -e "$PGHBA" ]; then
     mv $PGHBA $HBA_BACKUP
     echo "Copied existing PostgreSQL access-control policy to $HBA_BACKUP."
   fi
@@ -334,12 +344,16 @@ else
   exit 1
 fi
 
-PGCONFIG=$(su - postgres -c "psql -AXqtc 'SHOW config_file'")
+PGCONFIG=$(su - postgres -c "psql -p $PG_PORT -AXqtc 'SHOW config_file'")
+if [ -z "$PGCONFIG" ]; then
+  echo "ERROR: PostgreSQL is not accepting connections on port $PG_PORT."
+  exit 1
+fi
 CONF_BACKUP=$PGCONFIG.backup-$BACKUP_SUFFIX
 if [ -e /opt/tak/db-utils/postgresql.conf ] || [ -e postgresql.conf ];  then
-  PGIDENT=$(su - postgres -c "psql -AXqtc 'SHOW ident_file'")
+  PGIDENT=$(su - postgres -c "psql -p $PG_PORT -AXqtc 'SHOW ident_file'")
 
-  if [ -e $PGCONFIG ]; then
+  if [ -e "$PGCONFIG" ]; then
     mv $PGCONFIG $CONF_BACKUP
     echo "Copied existing PostgreSQL configuration to $CONF_BACKUP."
   fi
