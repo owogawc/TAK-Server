@@ -1,7 +1,8 @@
-# Ubuntu 24.04 and 26.04 fork
+# TAK Server on Ubuntu 24.04 and 26.04
 
 This branch is TAK Server 5.7-RELEASE-14 with one change: the Ubuntu package
-installs from Ubuntu's own repositories on 24.04 and 26.04.
+installs from Ubuntu's own repositories on 24.04 and 26.04. It is an unofficial
+fork and is not affiliated with the TAK Product Center.
 
 ## The problem
 
@@ -20,6 +21,89 @@ On a plain 24.04 or 26.04 system `apt install ./takserver_*.deb` stops with
 install on both releases once the PostgreSQL project's repository
 (apt.postgresql.org) is added, because that repository carries version 15.
 
+## Try it
+
+There is no download; you build the package from this branch. You need git and
+Docker for the build, and Podman for the automated test. Neither step installs
+anything else on your machine.
+
+### 1. Build the package (10 to 15 minutes the first time)
+
+```
+git clone -b ubuntu-postgresql-15-to-18 https://github.com/owogawc/TAK-Server.git
+cd TAK-Server
+ubuntu-fork/build-deb.sh
+```
+
+The last lines name the package, about 580 MB:
+`src/takserver-package/takserver/build/distributions/takserver_5.7-RELEASE14_all.deb`
+
+### 2. Test it in a throwaway container (about 10 minutes)
+
+```
+ubuntu-fork/test-install.sh 26.04 src/takserver-package/takserver/build/distributions/takserver_5.7-RELEASE14_all.deb
+```
+
+Use `24.04` for the other release. The script starts a fresh Ubuntu container,
+installs the package with `apt`, generates certificates, starts the server,
+calls its API and sends one position report through to the database. It prints
+one line per check and ends with `RESULT: PASS` or `RESULT: FAIL`.
+
+To see the original problem, put the four changed files back to upstream's
+version, rebuild, and run the test on that package:
+
+```
+git checkout main -- src/takserver-package src/takserver-schemamanager/scripts/takserver-setup-db.sh
+ubuntu-fork/build-deb.sh
+```
+
+It fails at the first check. With `pgdg` as a third argument it passes on
+PostgreSQL 15 from apt.postgresql.org. `git checkout HEAD -- src` restores the fork.
+
+### 3. Install it on a real Ubuntu 24.04 or 26.04 machine
+
+These are the commands the test runs, for a machine with at least 4 cores and
+8 GB of memory. Copy the `.deb` to it first.
+
+```
+sudo apt update
+sudo apt install ./takserver_5.7-RELEASE14_all.deb
+```
+
+The install creates the `cot` database on whichever PostgreSQL Ubuntu ships.
+Then make a certificate authority, a server certificate and an admin
+certificate. Replace the state, city, organization and unit with your own:
+
+```
+cd /opt/tak/certs
+sudo -u tak env STATE=XX CITY=XX ORGANIZATION=test ORGANIZATIONAL_UNIT=test ./makeRootCa.sh --ca-name myCA
+sudo -u tak env STATE=XX CITY=XX ORGANIZATION=test ORGANIZATIONAL_UNIT=test ./makeCert.sh server takserver
+sudo -u tak env STATE=XX CITY=XX ORGANIZATION=test ORGANIZATIONAL_UNIT=test ./makeCert.sh client admin
+```
+
+Start the server and wait about 90 seconds:
+
+```
+sudo systemctl daemon-reload
+sudo systemctl start takserver
+```
+
+Check that it answers, then make the admin certificate an administrator:
+
+```
+sudo curl -sk --cert /opt/tak/certs/files/admin.pem --key /opt/tak/certs/files/admin.key \
+  --pass atakatak https://localhost:8443/Marti/api/version
+sudo java -jar /opt/tak/utils/UserManager.jar certmod -A /opt/tak/certs/files/admin.pem
+```
+
+The first command prints `5.7-RELEASE-14`. `atakatak` is the default password
+on every certificate these scripts make.
+
+Everything after this point is the same as upstream and was not tested for this
+fork: importing `admin.p12` into a browser to open the admin page on port 8443,
+making a certificate for each phone, and connecting ATAK, iTAK or WinTAK on port
+8089. The upstream configuration guide in `src/docs` covers those steps.
+
 ## The change
 
 Four files:
@@ -34,11 +118,7 @@ Four files:
 
 ## What was tested
 
-Each row is a fresh container running systemd. The test installed the package,
-let it create the database, generated certificates, started the server, called
-`/Marti/api/version` with the admin certificate, sent one position report to the
-TLS streaming port (8089) with a client certificate and read it back from the
-`cot_router` table.
+Each row is a fresh container running systemd, checked by `ubuntu-fork/test-install.sh`.
 
 | Package | Ubuntu | PostgreSQL / PostGIS | Result |
 | --- | --- | --- | --- |
@@ -54,31 +134,15 @@ missions, federation, and the RPM and Docker builds. On PostgreSQL 18 the bundle
 Flyway warns that the database is newer than it was tested against; all 94
 migrations applied.
 
-## Building the package
+## Build notes
 
-The build needs Java 17 and the `patch` tool. Three things got in the way of a
-build from a fresh clone, none of them related to Ubuntu:
+`ubuntu-fork/build-deb.sh` works around three things that stop a plain
+`./gradlew buildDeb` from a fresh clone. None is related to Ubuntu:
 
-1. The build reads its version from `git describe`, which ignores the
-   lightweight release tags. Re-create the release tag as an annotated tag in
-   your clone: `git tag -f -a 5.7-RELEASE-14 -m build 5.7-RELEASE-14^{}`.
-2. `eclipse-temurin:17-jdk-jammy` has no `patch`; install it in the build image.
-3. The web admin page fails its lint step on a drifted dependency. Set
-   `DISABLE_ESLINT_PLUGIN=true` for the build.
-
-```
-cd src
-DISABLE_ESLINT_PLUGIN=true ./gradlew :takserver-package:takserver:buildDeb -x test
-```
-
-The package is written to `src/takserver-package/takserver/build/distributions/`.
-
-## Installing
-
-```
-sudo apt install ./takserver_5.7-RELEASE14_all.deb
-```
-
-Then follow the upstream configuration guide in `src/docs` for certificates and
-the first admin account. The server sizes its Java heaps from the machine's
-memory; upstream's stated minimum is 4 cores and 8 GB.
+1. The build reads its version from `git describe`, which only sees annotated
+   tags. Upstream's release tags are lightweight, so the script makes a local
+   annotated `5.7-RELEASE-14` tag on the upstream release commit.
+2. The protobuf step calls `patch`, which the `eclipse-temurin:17-jdk-jammy`
+   image does not include.
+3. The web admin page fails its lint step on a dependency that has drifted since
+   the release. The script sets `DISABLE_ESLINT_PLUGIN=true`.

@@ -1,3 +1,6 @@
+> **Unofficial fork.** This branch makes the Ubuntu package install on Ubuntu 24.04 and 26.04
+> with the PostgreSQL each release ships. Start with [UBUNTU-FORK.md](UBUNTU-FORK.md).
+
 # TAK Server Development
 *Requires Java 17*
 
