@@ -96,7 +96,8 @@ sudo curl -sk --cert /opt/tak/certs/files/admin.pem --key /opt/tak/certs/files/a
 sudo java -jar /opt/tak/utils/UserManager.jar certmod -A /opt/tak/certs/files/admin.pem
 ```
 
-The first command prints `5.7-RELEASE-14`. `atakatak` is the default password
+The first command prints the version followed by the branch it was built from:
+`5.7-RELEASE-14-ubuntu-postgresql-15-to-18`. `atakatak` is the default password
 on every certificate these scripts make.
 
 Everything after this point is the same as upstream and was not tested for this
